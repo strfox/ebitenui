@@ -326,3 +326,242 @@ func newList(t *testing.T, opts ...ListOpt) *List {
 func listEntryButtons(l *List) []*Button {
 	return l.buttons
 }
+<<<<<<< HEAD
+=======
+
+// Entries can be widgets, built per entry, with neither a label function nor
+// a font: each shows inside its entry's button, clicking the button selects
+// the entry, and UpdateEntry builds the widget again.
+func TestList_EntryWidgets(t *testing.T) {
+	is := is.New(t)
+
+	built := map[any]int{}
+	widgets := map[any]*simpleWidget{}
+	var selected any
+	l := NewList(
+		ListOpts.Entries([]any{"a", "b"}),
+		ListOpts.EntryWidgetFunc(func(e any) PreferredSizeLocateableWidget {
+			built[e]++
+			widgets[e] = newSimpleWidget(30, 15, nil)
+			return widgets[e]
+		}),
+		ListOpts.EntrySelectedHandler(func(args *ListEntrySelectedEventArgs) { selected = args.Entry }),
+		ListOpts.ScrollContainerImage(&ScrollContainerImage{Idle: newNineSliceEmpty(t), Mask: newNineSliceEmpty(t)}),
+		ListOpts.SliderParams(&SliderParams{TrackImage: &SliderTrackImage{}, HandleImage: &ButtonImage{Idle: newNineSliceEmpty(t), Pressed: newNineSliceEmpty(t)}}),
+		ListOpts.EntryColor(&ListEntryColor{
+			Unselected: color.Transparent, Selected: color.Transparent, DisabledUnselected: color.Transparent,
+			DisabledSelected: color.Transparent, SelectedBackground: color.Transparent, DisabledSelectedBackground: color.Transparent,
+		}),
+	)
+	l.SetLocation(img.Rect(0, 0, 100, 100))
+	event.ExecuteDeferred()
+	render(l, t)
+
+	buttons := listEntryButtons(l)
+	is.Equal(len(buttons), 2)
+	is.True(!widgets["b"].GetWidget().Rect.Empty() && widgets["b"].GetWidget().Rect.In(buttons[1].GetWidget().Rect)) // inside its button
+
+	leftMouseButtonClick(buttons[1], t)
+	is.Equal(selected, "b") // selected by clicking
+
+	l.UpdateEntry("b")
+	is.Equal(built["b"], 2) // built again
+}
+
+// newEntryImages returns entry images, each its own.
+func newEntryImages(t *testing.T) *ListEntryImage {
+	t.Helper()
+	return &ListEntryImage{
+		Unselected: newNineSliceEmpty(t), DisabledUnselected: newNineSliceEmpty(t),
+		Focused: newNineSliceEmpty(t), Selecting: newNineSliceEmpty(t),
+		Selected: newNineSliceEmpty(t), DisabledSelected: newNineSliceEmpty(t),
+		SelectedFocused: newNineSliceEmpty(t), SelectingFocused: newNineSliceEmpty(t),
+	}
+}
+
+// isEntryImages checks that a list draws its entries with images, each state
+// its own.
+func isEntryImages(is *is.I, l *List, images *ListEntryImage) {
+	is.Helper()
+	unselected, selected := l.computedParams.entryUnselectedColor, l.computedParams.entrySelectedColor
+	is.True(unselected.Idle == images.Unselected)
+	is.True(unselected.Disabled == images.DisabledUnselected)
+	is.True(unselected.Hover == images.Focused)
+	is.True(unselected.Pressed == images.Selecting)
+	is.True(selected.Idle == images.Selected)
+	is.True(selected.Disabled == images.DisabledSelected)
+	is.True(selected.Hover == images.SelectedFocused)
+	is.True(selected.Pressed == images.SelectingFocused)
+}
+
+// Entry images draw the entries' backgrounds, rounded or bordered, in place
+// of their colors, each state its own: the selected entry's button takes the
+// selected ones. A state without an image keeps its color, and an
+// unselected entry without one stays clear.
+func TestList_EntryImages(t *testing.T) {
+	is := is.New(t)
+
+	images := newEntryImages(t)
+	l := newList(t, ListOpts.EntryImage(images), ListOpts.Entries([]any{"a", "b"}),
+		ListOpts.EntryLabelFunc(func(e any) string { return e.(string) })) //nolint:forcetypeassert // strings
+	isEntryImages(is, l, images)
+	l.SetSelectedEntry("b")
+	is.True(listEntryButtons(l)[1].computedParams.Image.Idle == images.Selected)   // the selected entry
+	is.True(listEntryButtons(l)[0].computedParams.Image.Idle == images.Unselected) // the others
+
+	focused := color.NRGBA{1, 2, 3, 255}
+	partial := newList(t, ListOpts.EntryImage(&ListEntryImage{Selected: images.Selected}), ListOpts.Entries([]any{"a"}),
+		ListOpts.EntryLabelFunc(func(e any) string { return e.(string) })) //nolint:forcetypeassert // strings
+	colors := *partial.definedParams.EntryColor
+	colors.SelectedFocusedBackground = focused
+	partial.definedParams.EntryColor = &colors
+	partial.Validate()
+	is.True(partial.computedParams.entrySelectedColor.Idle == images.Selected)
+	is.True(partial.computedParams.entrySelectedColor.Hover == image.NewNineSliceColor(focused)) // its color
+	is.True(partial.computedParams.entryUnselectedColor.Idle == image.NewNineSliceColor(color.Transparent))
+}
+
+// A theme's entry images reach a list given neither colors nor images, and
+// its combo button entry images such a list combo button's list. Images
+// given show in their place, and so do colors given: not the theme's images
+// over them.
+func TestList_EntryImagesFromTheTheme(t *testing.T) {
+	is := is.New(t)
+
+	label := func(e any) string { return e.(string) } //nolint:forcetypeassert // strings
+	l := newList(t, ListOpts.Entries([]any{"a"}), ListOpts.EntryLabelFunc(label))
+	c := newListComboButton(t, ListComboButtonOpts.Entries([]any{"a"}), ListComboButtonOpts.EntryLabelFunc(label, label))
+	colors := *l.definedParams.EntryColor // the theme's, none given
+	l.definedParams.EntryColor, c.definedParams.List.EntryColor = nil, nil
+
+	themed, comboThemed := newEntryImages(t), newEntryImages(t)
+	theme := &Theme{
+		ListTheme:            &ListParams{EntryColor: &colors, EntryImage: themed},
+		ListComboButtonTheme: &ListComboButtonParams{List: &ListParams{EntryColor: &colors, EntryImage: comboThemed}},
+	}
+	l.GetWidget().SetTheme(theme)
+	l.Validate()
+	isEntryImages(is, l, themed)
+	c.GetWidget().SetTheme(theme)
+	c.Validate()
+	isEntryImages(is, c.list, comboThemed) // a combo's list takes the combo's
+
+	given := newEntryImages(t)
+	l.definedParams.EntryImage, c.definedParams.List.EntryImage = given, given
+	l.Validate()
+	c.Validate()
+	isEntryImages(is, l, given)
+	isEntryImages(is, c.list, given)
+
+	selected := color.NRGBA{1, 2, 3, 255}
+	givenColors := colors
+	givenColors.SelectedBackground = selected
+	l.definedParams.EntryImage, l.definedParams.EntryColor = nil, &givenColors
+	c.definedParams.List.EntryImage, c.definedParams.List.EntryColor = nil, &givenColors
+	l.Validate()
+	c.Validate()
+	is.True(l.computedParams.entrySelectedColor.Idle == image.NewNineSliceColor(selected)) // the colors given
+	is.True(c.list.computedParams.entrySelectedColor.Idle == image.NewNineSliceColor(selected))
+}
+
+// With SlidersWhenNeeded, the vertical slider shows only while the entries
+// overflow the list, and keeps its room while hidden.
+func TestList_SlidersWhenNeeded(t *testing.T) {
+	is := is.New(t)
+
+	l := newList(t, ListOpts.SlidersWhenNeeded(), ListOpts.HideHorizontalSlider(),
+		ListOpts.Entries([]any{"first"}), ListOpts.EntryLabelFunc(func(e any) string { return e.(string) })) //nolint:forcetypeassert // strings
+	l.SetLocation(img.Rect(0, 0, 200, 120))
+	l.RequestRelayout() // as a parent laying it out does
+	screen := ebiten.NewImage(200, 120)
+	l.Render(screen) // laid out
+	l.Render(screen)
+	is.Equal(l.vSlider.GetWidget().GetVisibility(), Visibility_Hide_Blocking) // one entry fits
+
+	for i := range 20 {
+		l.AddEntry("entry " + strconv.Itoa(i))
+	}
+	l.Render(screen)
+	is.Equal(l.vSlider.GetWidget().GetVisibility(), Visibility_Show) // twenty-one do not
+}
+
+// Entries wider than the list (upstream #325): a move of the focus scrolls
+// to the focused entry, showing its start, and stops once there, so the view
+// settles instead of shaking sideways, and the wheel and the sliders scroll
+// the list freely afterwards instead of being pulled back to the entry.
+func TestList_WideEntriesScroll(t *testing.T) {
+	is := is.New(t)
+
+	entries := make([]any, 20)
+	for i := range entries {
+		entries[i] = "A very long entry, much wider than the list, number " + strconv.Itoa(i)
+	}
+	l := newList(t, ListOpts.Entries(entries), ListOpts.EntryLabelFunc(label))
+	l.SetLocation(img.Rect(0, 0, 200, 100))
+	l.RequestRelayout()
+	screen := ebiten.NewImage(200, 100)
+	frames := func(n int) {
+		for range n {
+			l.Render(screen)
+			event.ExecuteDeferred()
+		}
+	}
+	frames(3)
+	sc := l.scrollContainer
+	is.True(sc.ContentRect().Dx() > 2*sc.ViewRect().Dx()) // the entries are wider than the view
+
+	l.Focus(true)
+	for range 6 {
+		l.Update(&UpdateObject{Actions: given(ActionDown)}) // to an entry below the view
+	}
+	frames(30)
+	view, focused := sc.ViewRect(), listEntryButtons(l)[6].GetWidget().Rect
+	is.True(view.Max.Y-focused.Max.Y <= 1 && focused.Max.Y <= view.Max.Y) // as little as shows it: its end at the view's
+	is.Equal(focused.Min.X, view.Min.X)                                   // its start
+	top, left := sc.ScrollTop, sc.ScrollLeft
+	frames(5)
+	is.Equal([]float64{sc.ScrollTop, sc.ScrollLeft}, []float64{top, left}) // settled
+
+	sc.GetWidget().ScrolledEvent.Fire(&WidgetScrolledEventArgs{Widget: sc.GetWidget(), Y: -3}) // the wheel, down
+	l.hSlider.Current = 500                                                                    // the slider, sideways
+	event.ExecuteDeferred()
+	frames(5)
+	is.True(sc.ScrollTop > top)  // still down
+	is.Equal(sc.ScrollLeft, 0.5) // still sideways
+
+	for range 6 {
+		l.Update(&UpdateObject{Actions: given(ActionUp)}) // to the first entry, above the view
+	}
+	frames(30)
+	view, first := sc.ViewRect(), listEntryButtons(l)[0].GetWidget().Rect
+	is.Equal([]int{first.Min.Y, first.Min.X}, []int{view.Min.Y, view.Min.X}) // its start, at the view's
+}
+
+// With SelectFocus, which selects the focused entry as the list draws, the
+// wheel still scrolls the list away from that entry.
+func TestList_SelectFocusLetsTheWheelScroll(t *testing.T) {
+	is := is.New(t)
+
+	entries := make([]any, 20)
+	for i := range entries {
+		entries[i] = strconv.Itoa(i)
+	}
+	l := newList(t, ListOpts.Entries(entries), ListOpts.EntryLabelFunc(label), ListOpts.SelectFocus())
+	l.SetLocation(img.Rect(0, 0, 200, 100))
+	l.RequestRelayout()
+	screen := ebiten.NewImage(200, 100)
+	frames := func(n int) {
+		for range n {
+			l.Render(screen)
+			event.ExecuteDeferred()
+		}
+	}
+	frames(3)
+	sc := l.scrollContainer
+	sc.GetWidget().ScrolledEvent.Fire(&WidgetScrolledEventArgs{Widget: sc.GetWidget(), Y: -3}) // the wheel, down
+	event.ExecuteDeferred()
+	frames(5)
+	is.True(sc.ScrollTop > 0)        // still down
+	is.Equal(l.SelectedEntry(), "0") // the focused entry, selected
+}
+>>>>>>> 8c8bb7b (widget: let a List with entries wider than itself scroll and settle)
